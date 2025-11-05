@@ -58,7 +58,7 @@ func (s *Server) Serve(ctx context.Context) error {
 
 				// Обработка соединения
 				wg.Add(1)
-				s.handleConn(ctx, conn, &wg)
+				go s.handleConn(ctx, conn, &wg)
 			}
 		}
 	}()
@@ -98,30 +98,30 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, wg *sync.WaitGro
 
 	buf := make([]byte, 1024)
 
+	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadDeadline * time.Second))
+
+	n, err := conn.Read(buf)
 	select {
 	case <-ctx.Done():
 		return
 	default:
-		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadDeadline * time.Second))
-
-		n, err := conn.Read(buf)
 		if err != nil {
 			var netErr net.Error
 			ok := errors.As(err, &netErr)
 			if ok && netErr.Timeout() {
 				s.log.Println("Таймаут чтения от клиента")
 			} else if err != io.EOF {
-				s.log.Println("Ошибка чтения: %v", err)
+				s.log.Printf("Ошибка чтения: %v\n", err)
 			}
 
 			return
 		}
+	}
 
-		// Отправлем те же данные обратно
-		_, err = conn.Write(buf[:n])
-		if err != nil {
-			s.log.Println("Ошибка записи: %v", err)
-		}
+	// Отправлем те же данные обратно
+	_, err = conn.Write(buf[:n])
+	if err != nil {
+		s.log.Printf("Ошибка записи: %v\n", err)
 	}
 
 }
