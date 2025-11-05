@@ -37,41 +37,27 @@ func (s *Server) Serve(ctx context.Context) error {
 		_ = listener.Close()
 	}()
 
-	errCh := make(chan error, 1)
 	wg := sync.WaitGroup{}
 
 	go func() {
-		defer close(errCh)
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-				conn, err := s.listener.Accept()
-
-				// Ошибка из-за закрытия listener
-				if err != nil {
-					errCh <- fmt.Errorf("accept failed: %w", err)
-					return
-				}
-
-				// Обработка соединения
-				wg.Add(1)
-				go s.handleConn(ctx, conn, &wg)
-			}
-		}
+		<-ctx.Done()
+		_ = s.listener.Close()
 	}()
 
-	// Ждем или отмены контекста, или ошибки в Accept
-	select {
-	case <-errCh:
+	for {
+		conn, err := s.listener.Accept()
+
+		// Ошибка из-за закрытия listener
 		if err != nil {
-			return err
+			break
 		}
-	case <-ctx.Done():
-		s.log.Println("Получена команда на завершение - останавливаем сервер ...")
+
+		// Обработка соединения
+		wg.Add(1)
+		go s.handleConn(ctx, conn, &wg)
 	}
+
+	s.log.Println("Получена команда на завершение - останавливаем сервер ...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ReadDeadline*time.Second)
 	defer cancel()
@@ -92,7 +78,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) handleConn(ctx context.Context, conn net.Conn, wg *sync.WaitGroup) {
+func (s *Server) handleConn(_ context.Context, conn net.Conn, wg *sync.WaitGroup) {
 	defer wg.Done()
 	defer conn.Close()
 
@@ -101,27 +87,22 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, wg *sync.WaitGro
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadDeadline * time.Second))
 
 	n, err := conn.Read(buf)
-	select {
-	case <-ctx.Done():
-		return
-	default:
-		if err != nil {
-			var netErr net.Error
-			ok := errors.As(err, &netErr)
-			if ok && netErr.Timeout() {
-				s.log.Println("Таймаут чтения от клиента")
-			} else if err != io.EOF {
-				s.log.Printf("Ошибка чтения: %v\n", err)
-			}
-
-			return
+	if err != nil {
+		var netErr net.Error
+		ok := errors.As(err, &netErr)
+		if ok && netErr.Timeout() {
+			s.log.Println("Таймаут чтения от клиента")
+		} else if err != io.EOF {
+			s.log.Printf("Ошибка чтения: %v", err)
 		}
+
+		return
 	}
 
 	// Отправлем те же данные обратно
 	_, err = conn.Write(buf[:n])
 	if err != nil {
-		s.log.Printf("Ошибка записи: %v\n", err)
+		s.log.Printf("Ошибка записи: %v", err)
 	}
 
 }
