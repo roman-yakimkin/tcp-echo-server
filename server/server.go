@@ -44,22 +44,22 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer close(errCh)
 
 		for {
-			conn, err := s.listener.Accept()
+			select {
+			case <-ctx.Done():
+				return
+			default:
+				conn, err := s.listener.Accept()
 
-			// Ошибка из-за закрытия listener
-			if err != nil {
-				select {
-				case <-ctx.Done():
-					return
-				default:
+				// Ошибка из-за закрытия listener
+				if err != nil {
 					errCh <- fmt.Errorf("accept failed: %w", err)
 					return
 				}
-			}
 
-			// Обработка соединения
-			wg.Add(1)
-			s.handleConn(ctx, conn, &wg)
+				// Обработка соединения
+				wg.Add(1)
+				s.handleConn(ctx, conn, &wg)
+			}
 		}
 	}()
 
